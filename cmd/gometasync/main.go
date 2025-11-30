@@ -3,68 +3,72 @@ package main
 import (
 	"flag"
 	"fmt"
+	"log"
 
-	"github.com/Saba101/GoMetaSync/internal/collector"
-	"github.com/Saba101/GoMetaSync/internal/config"
-	"github.com/Saba101/GoMetaSync/internal/generator"
-	"github.com/Saba101/GoMetaSync/internal/snapshot"
+	"github.com/Saba101/GoMetaSync/pkg/collector"
+	"github.com/Saba101/GoMetaSync/pkg/config"
+	"github.com/Saba101/GoMetaSync/pkg/generator"
+	"github.com/Saba101/GoMetaSync/pkg/snapshot"
 )
 
 func main() {
 	mode := flag.String("mode", "snapshot", "snapshot | diff | generate")
-	cfgPath := flag.String("config", "configs/dev.yml", "config file path")
+	cfgPath := flag.String("config", "configs/dev.yml", "config file path (optional if you pass DSNs programmatically later)")
 	oldSnapPath := flag.String("old", "", "old snapshot path (for diff)")
 	newSnapPath := flag.String("new", "snapshots/dev-latest.json", "new snapshot output path")
 	outDir := flag.String("out", "generated_models", "output dir for generated structs")
 	flag.Parse()
 
-	cfg, err := config.LoadConfig(*cfgPath)
-	if err != nil {
-		panic(err)
-	}
-
-	// Build map[name]dsn
-	dbMap := make(map[string]string)
-	for _, db := range cfg.Databases {
-		dbMap[db.Name] = db.BuildDSN()
+	// Load YAML config (optional). Users of the library can pass DSNs directly instead.
+	var dbMap map[string]string
+	env := "LOCAL"
+	if *cfgPath != "" {
+		cfg, err := config.LoadConfig(*cfgPath)
+		if err != nil {
+			log.Fatalf("load config: %v", err)
+		}
+		env = cfg.Env
+		dbMap = make(map[string]string)
+		for _, db := range cfg.Databases {
+			dbMap[db.Name] = db.BuildDSN()
+		}
+	} else {
+		log.Fatalf("no --config provided; for CLI use, supply a YAML config")
 	}
 
 	switch *mode {
 	case "snapshot":
-		snap, err := collector.CollectSnapshot(cfg.Env, dbMap)
+		snap, err := collector.CollectSnapshot(env, dbMap)
 		if err != nil {
-			panic(err)
+			log.Fatal(err)
 		}
 		if err := snapshot.SaveSnapshot(*newSnapPath, snap); err != nil {
-			panic(err)
+			log.Fatal(err)
 		}
 		fmt.Println("✅ Snapshot saved:", *newSnapPath)
-		return
 
 	case "diff":
 		oldSnap, err := snapshot.LoadSnapshot(*oldSnapPath)
 		if err != nil {
-			panic(err)
+			log.Fatal(err)
 		}
 		newSnap, err := snapshot.LoadSnapshot(*newSnapPath)
 		if err != nil {
-			panic(err)
+			log.Fatal(err)
 		}
 		snapshot.Diff(oldSnap, newSnap)
-		return
 
 	case "generate":
-		// We generate from a snapshot file (the one you pass via --new)
 		snap, err := snapshot.LoadSnapshot(*newSnapPath)
 		if err != nil {
-			panic(err)
+			log.Fatal(err)
 		}
 		if err := generator.GenerateStructs(snap, *outDir); err != nil {
-			panic(err)
+			log.Fatal(err)
 		}
 		fmt.Println("✅ Structs generated into:", *outDir)
-		return
-	}
 
-	fmt.Println("Unknown mode:", *mode)
+	default:
+		fmt.Println("Unknown mode:", *mode)
+	}
 }
